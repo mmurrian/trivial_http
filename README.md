@@ -48,6 +48,6 @@ Transfer/sec:    200.09MB
 
 # Compilation
 
-It's a single C++ source file without no third-party dependencies. Compile it on a Linux machine with a C++17 compiler.
+It's a single C++ source file with no third-party dependencies. Compile it on a Linux machine with a C++17 compiler.
 
 `g++ trivial_http.cpp -O3 -std=c++17 -o trivial_http`
