@@ -1,6 +1,6 @@
 # Performance comparison of Rust Active-Web [benchmark](https://github.com/antonputra/tutorials/tree/main/lessons/265/app-rust) against a purpose-built C++ [implementation](https://github.com/mmurrian/trivial_http).
 
-[This](https://youtu.be/5-sDEDBJPlY) YouTube video purports to show performance differences between "Rust" and "C++" by benchmarking two HTTP server implementations serving static HTTP GET requests. The Rust implementation uses Actix-Web. The C++ implementation uses example code from Boost.Beast.
+[This](https://youtu.be/5-sDEDBJPlY) YouTube video claims to show performance differences between "Rust" and "C++" by benchmarking two HTTP server implementations serving static HTTP GET requests. The Rust implementation uses Actix-Web. The C++ implementation uses example code from Boost.Beast.
 
 It should be noted that Actix-Web is a complete, off-the-shelf web server implementation that, rumor has it, authors have designed to maximize performance on these benchmarks. Boost.Beast and Boost.Asio are more general purpose library components that, yes, can be pieced together to implement a functional HTTP server. But they are simply not designed to be maximally fast at this one thing.
 
@@ -45,3 +45,9 @@ Running 2m test @ http://localhost:8080/api/v3/ticker/bookTicker
 Requests/sec: 592686.84
 Transfer/sec:    200.09MB
 ```
+
+# Compilation
+
+It's a single C++ source file without no third-party dependencies. Compile it on a Linux machine with a C++17 compiler.
+
+`g++ trivial_http.cpp -O3 -std=c++17 -o trivial_http`

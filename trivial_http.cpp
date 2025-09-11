@@ -1,15 +1,19 @@
 /*
- * This work is dedicated to the public domain under the Creative Commons Zero
- * v1.0 Universal (CC0 1.0) Public Domain Dedication. To the extent possible
- * under law, the author(s) have waived all copyright and related or neighboring
- * rights to this work. You may use, copy, modify, distribute, and perform this
- * work for any purpose without restriction, even for commercial purposes,
- * without asking permission. The work is provided "as is" with no warranties of
- * any kind, express or implied, including but not limited to fitness for a
- * particular purpose or non-infringement. The author(s) disclaim all liability
- * for any damages, losses, or consequences arising from the use of this work,
- * to the fullest extent permitted by law. For full CC0 1.0 details, see:
- * https://creativecommons.org/publicdomain/zero/1.0/
+    trivial_http - barebones, simple, fast HTTP 'GET' server
+    Copyright (C) 2025 Matthew Murrian
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU Affero General Public License as published
+    by the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU Affero General Public License for more details.
+
+    You should have received a copy of the GNU Affero General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
 #include <arpa/inet.h>
@@ -26,7 +30,6 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
-#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -117,9 +120,10 @@ void drop_client(const int epoll_fd, const int client_socket_fd) {
   SYSCALL_NO_INTR(close(client_socket_fd));
 }
 
-void handle_http_request(const std::string_view request, bool& keep_alive,
-                         std::string& body, std::string& response) {
-  keep_alive = true;
+[[nodiscard]] bool handle_http_request(const std::string_view request,
+                                       std::string& body,
+                                       std::string& response) {
+  bool keep_alive = true;
   if (request.find("HTTP/1.0") != std::string::npos) {
     keep_alive = request.find("Connection: keep-alive") != std::string::npos;
   } else if (request.find("Connection: close") != std::string::npos) {
@@ -160,6 +164,7 @@ void handle_http_request(const std::string_view request, bool& keep_alive,
                            : "\r\nConnection: close\r\n\r\n")
         .append(not_found);
   }
+  return keep_alive;
 }
 
 void write_to_client(const int epoll_fd, const int client_socket_fd,
@@ -181,10 +186,9 @@ void write_to_client(const int epoll_fd, const int client_socket_fd,
   }
 }
 
-template <size_t extent>
-[[nodiscard]] std::string_view read_from_client(
-    const int epoll_fd, const int client_socket_fd,
-    std::span<char, extent> read_buf) {
+[[nodiscard]] std::string_view read_from_client(const int epoll_fd,
+                                                const int client_socket_fd,
+                                                std::string& read_buf) {
   int bytes_read = SYSCALL_NO_INTR(
       read(client_socket_fd, read_buf.data(), read_buf.size() * sizeof(char)));
   if (bytes_read == -1) {
@@ -196,22 +200,23 @@ template <size_t extent>
     // End of file signifies a clean disconnection
     drop_client(epoll_fd, client_socket_fd);
   }
-  return {read_buf.data(), static_cast<size_t>(bytes_read)};
+  return std::string_view{read_buf}.substr(0, bytes_read);
 }
 
-static std::atomic_flag g_stop_flag;
-void signal_handler(int /*sig_num*/) { g_stop_flag.test_and_set(); }
+static std::atomic<bool> g_stop_flag = false;
+void signal_handler(int /*sig_num*/) { g_stop_flag = true; }
 
 void event_loop(const int listen_socket_fd, const int epoll_fd) {
   constexpr int BUFFER_SIZE = 65536;
-  std::vector<char> read_buffer(BUFFER_SIZE);
-  std::span<char, BUFFER_SIZE> read_buffer_span(read_buffer.data(),
-                                                BUFFER_SIZE);
-  std::array<epoll_event, 64> events{};
-  std::string scratch;
+  std::string read_buffer;
+  std::string scratch_buffer;
   std::string response;
+  read_buffer.resize(BUFFER_SIZE);
+  scratch_buffer.reserve(BUFFER_SIZE);
+  response.reserve(BUFFER_SIZE);
 
-  while (!g_stop_flag.test()) {
+  std::array<epoll_event, 64> events{};
+  while (!g_stop_flag) {
     const int num_events = SYSCALL_NO_INTR(
         epoll_wait(epoll_fd, events.data(), events.size(), 100));
     if (num_events < 0) {
@@ -219,20 +224,20 @@ void event_loop(const int listen_socket_fd, const int epoll_fd) {
       return;
     }
 
-    for (const auto& event :
-         std::span{events.data(), static_cast<size_t>(num_events)}) {
+    for (int i = 0; i < num_events; ++i) {
+      const auto& event = events[i];
       if (event.data.fd != listen_socket_fd) [[likely]] {
-        if (event.events & (EPOLLERR | EPOLLHUP)) [[unlikely]] {
+        if ((event.events & (EPOLLERR | EPOLLHUP)) != 0U) [[unlikely]] {
           drop_client(epoll_fd, event.data.fd);
-        } else if (event.events & EPOLLIN) [[likely]] {
+        } else if ((event.events & EPOLLIN) != 0U) [[likely]] {
           const int client_socket_fd = event.data.fd;
           const std::string_view request =
-              read_from_client(epoll_fd, client_socket_fd, read_buffer_span);
+              read_from_client(epoll_fd, client_socket_fd, read_buffer);
           if (request.empty()) [[unlikely]]
             continue;
 
-          bool keep_alive = false;
-          handle_http_request(request, keep_alive, scratch, response);
+          const bool keep_alive =
+              handle_http_request(request, scratch_buffer, response);
           write_to_client(epoll_fd, client_socket_fd, response);
           if (!keep_alive) drop_client(epoll_fd, client_socket_fd);
         }
