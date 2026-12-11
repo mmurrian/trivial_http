@@ -1,0 +1,109 @@
+diff --git a/bench/http/run.sh b/bench/http/run.sh
+index 85471ff..18233b4 100755
+--- a/bench/http/run.sh
++++ b/bench/http/run.sh
+@@ -243,6 +243,9 @@ build_row() {
+       if ! fresh "$BUILD/go_fasthttp" "$HERE/go_fasthttp/main.go" || ! fresh "$BUILD/go_fasthttp" "$HERE/go_fasthttp/go.sum"; then
+         (cd "$HERE/go_fasthttp" && go build -o "$BUILD/go_fasthttp" .)
+       fi ;;
++    trivial)
++      # trivial_http (C++, epoll): TRIVIAL_SRC is its single source file.
++      fresh "$BUILD/trivial_http" "${TRIVIAL_SRC:?set TRIVIAL_SRC}" || g++ -O3 -std=c++17 -pthread -o "$BUILD/trivial_http" "$TRIVIAL_SRC" ;;
+     valk)
+       # The valk row needs the Valk toolchain; without one it is left out.
+       if command -v valk >/dev/null 2>&1; then
+@@ -282,6 +285,7 @@ row_binary() {
+     hyper | hyper-nodate) echo "$BUILD/rust_hyper/release/rust_hyper" ;;
+     fasthttp | fasthttp-nodate) echo "$BUILD/go_fasthttp" ;;
+     valk) echo "$BUILD/valk_server" ;;
++    trivial) echo "$BUILD/trivial_http" ;;
+     *) echo "$BUILD/unknown-row-$1" ;;
+   esac
+ }
+@@ -503,6 +507,9 @@ server_cmd() {
+     valk)
+       printf '%s\n' "$BUILD/valk_server" "$HPORT"
+       if [ -n "$2" ]; then printf '%s\n' "$2"; fi ;;
++    trivial)
++      printf '%s\n' "$BUILD/trivial_http" "$HPORT"
++      if [ -n "$2" ]; then printf '%s\n' "$2"; fi ;;
+     *)
+       say "unknown row: $1" >&2
+       return 1 ;;
+@@ -516,7 +523,7 @@ wrk_line() {
+     A) printf '%s' "-t4 -c64 -d${1}s --latency $URL" ;;
+     A8) printf '%s' "-t8 -c256 -d${1}s --latency $URL" ;;
+     B | C) printf '%s' "--latency -d $1 -c 900 -t 8 --timeout 8 $URL -s $HERE/pipe.lua -- 16" ;;
+-    B1) printf '%s' "--latency -d $1 -c 900 -t 8 --timeout 8 $URL" ;;
++    B1 | C1) printf '%s' "--latency -d $1 -c 900 -t 8 --timeout 8 $URL" ;;
+   esac
+ }
+ 
+@@ -670,14 +677,15 @@ method_setup() {
+       DUR=${HTTP_BENCH_DURATION:-10} ;;
+     B | B1)
+       DUR=${HTTP_BENCH_DURATION:-5} ;;
+-    C)
++    C | C1)
++      # C1 (added for the trivial_http comparison): B1's load, C's pinning.
+       DUR=${HTTP_BENCH_DURATION:-5}
+       THREADS=${HTTP_BENCH_THREADS:-4}
+       node_split
+       SERVER_CPUS=${HTTP_BENCH_SERVER_CPUS:-$NODE_SERVER_CPUS}
+       WRK_PIN="taskset -c ${HTTP_BENCH_WRK_CPUS:-$NODE_WRK_CPUS}" ;;
+     *)
+-      say "unknown METHOD: $METHOD (A, A8, B, C, B1)"
++      say "unknown METHOD: $METHOD (A, A8, B, C, B1, C1)"
+       exit 2 ;;
+   esac
+   RUNS=${HTTP_BENCH_RUNS:-3}
+@@ -814,7 +822,7 @@ check_mode() {
+       wait_port $HPORT || true
+     fi
+     case "$row" in
+-      h2o | valk)
++      h2o | valk | trivial)
+         stop=sigterm
+         bye=n/a
+         kill "$pid" 2>/dev/null || true ;;
+@@ -888,7 +896,7 @@ syscalls_mode() {
+     # shellcheck disable=SC2046,SC2086
+     timeout -k 10 $((DUR + 60)) $WRK_PIN wrk $(wrk_line "$DUR") </dev/null >"$cell.$TRACER.wrk" 2>&1 || true
+     case "$row" in
+-      h2o | valk) if [ -n "$spid" ]; then kill "$spid" 2>/dev/null || true; fi ;;
++      h2o | valk | trivial) if [ -n "$spid" ]; then kill "$spid" 2>/dev/null || true; fi ;;
+       *) curl -s --max-time 30 "${URL}quit" >/dev/null 2>&1 || true ;;
+     esac
+     i=0
+diff --git a/bench/http/tables.py b/bench/http/tables.py
+index 3534a64..56a9704 100644
+--- a/bench/http/tables.py
++++ b/bench/http/tables.py
+@@ -22,9 +22,10 @@ import re
+ import statistics
+ import sys
+ 
+-ROW_ORDER = ["avant", "avant-nosigpipe", "h2o", "rust", "hyper", "hyper-nodate", "go", "fasthttp", "fasthttp-nodate", "crystal", "valk"]
++ROW_ORDER = ["avant", "trivial", "avant-nosigpipe", "h2o", "rust", "hyper", "hyper-nodate", "go", "fasthttp", "fasthttp-nodate", "crystal", "valk"]
+ ROW_NAME = {
+     "avant": "Avant `std.http`",
++    "trivial": "trivial_http (C++, epoll)",
+     "h2o": "C (h2o)",
+     "rust": "Rust std, thread per connection",
+     "hyper": "Rust hyper (tokio)",
+@@ -36,13 +37,14 @@ ROW_NAME = {
+     "hyper-nodate": "Rust hyper, variant: no `Date`",
+     "fasthttp-nodate": "Go fasthttp, variant: no `Date`, no `Server`",
+ }
+-METHOD_ORDER = ["A", "A8", "B", "C", "B1"]
++METHOD_ORDER = ["A", "A8", "B", "C", "B1", "C1"]
+ METHOD_TITLE = {
+     "A": "Method A: 64 connections, no pipelining, 4 load threads",
+     "A8": "Method A8: 256 connections, no pipelining, 8 load threads",
+     "B": "Method B: 900 connections, 16 pipelined requests, 8 load threads",
+     "C": "Method C: B with the server limited to 4 pinned threads",
+     "B1": "Method B1: 900 connections, no pipelining, 8 load threads",
++    "C1": "Method C1: B1 with the server limited to 4 pinned threads",
+ }
+ UNIT_US = {"us": 1.0, "ms": 1e3, "s": 1e6, "m": 6e7, "h": 3.6e9}
+ 

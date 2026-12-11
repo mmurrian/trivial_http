@@ -1,0 +1,14 @@
+import std.http
+
+// The same routes as trivial_http's conformance target: GET / and POST /echo.
+fn main {
+  if server = http.listen(18302) {
+    server.get("/", (req) {
+      http.Response.text("hello")
+    })
+    server.post("/echo", (req) {
+      http.Response.bytes(req.body())
+    })
+    server.serve()
+  }
+}
